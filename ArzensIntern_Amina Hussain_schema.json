@@ -1,0 +1,227 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://arzens.example.com/schemas/security-event.schema.json",
+  "title": "Security Event Record",
+  "description": "Schema for a security event including automated enrichment, confidence scoring, approval workflow, and audit trail. Designed for THE ARZENS Internship Program — AI, Automation & Security Track.",
+  "$comment": "Design notes: (1) 'confidence' is kept as its own top-level section rather than nested inside 'enrichment' so that a confidence score can, in principle, apply to any field in the record (e.g. severity, enrichment matches, or the recommended action) via 'applies_to', not only to enrichment output. (2) 'approval_status' includes 'auto-approved' as a distinct value from 'approved' so the audit trail can always show whether a human or a pre-agreed automation rule approved an action — this matters for the human/AI-authority boundary argued in the position paper. (3) 'audit_trail' is an append-only ordered array, not a single 'last_actor' field, so the full chain of custody (who/what touched the event, and when) is preserved even after approval or rejection.",
+  "type": "object",
+  "required": ["event", "enrichment", "confidence", "approval", "audit_trail"],
+  "additionalProperties": false,
+  "properties": {
+
+    "event": {
+      "type": "object",
+      "description": "Core fields describing the raw security event as originally detected.",
+      "required": ["event_id", "timestamp", "source", "event_type", "severity"],
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "description": "Globally unique identifier for the event.",
+          "minLength": 1
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC timestamp when the event was originally observed/detected (ISO 8601)."
+        },
+        "source": {
+          "type": "string",
+          "description": "System or sensor that produced the event, e.g. 'EDR', 'firewall', 'cloud-audit-log', 'IdP'.",
+          "minLength": 1
+        },
+        "event_type": {
+          "type": "string",
+          "description": "Category of the security event.",
+          "enum": [
+            "malware_detection",
+            "unauthorized_access",
+            "data_exfiltration",
+            "phishing",
+            "insider_threat",
+            "anomalous_login",
+            "policy_violation",
+            "denial_of_service",
+            "vulnerability_exploit",
+            "other"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Initial severity classification of the event.",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional free-text description of what was observed."
+        },
+        "affected_asset": {
+          "type": "string",
+          "description": "Optional identifier (hostname, IP, account, or asset tag) of the primary affected asset."
+        }
+      }
+    },
+
+    "enrichment": {
+      "type": "object",
+      "description": "Results produced by automated enrichment against the raw event. Read-only/additive by design — enrichment must never itself change system state.",
+      "required": ["threat_intel_matches", "asset_context", "related_events"],
+      "additionalProperties": false,
+      "properties": {
+        "threat_intel_matches": {
+          "type": "array",
+          "description": "Indicators of compromise matched against threat intelligence feeds.",
+          "items": {
+            "type": "object",
+            "required": ["indicator", "indicator_type", "source_feed"],
+            "additionalProperties": false,
+            "properties": {
+              "indicator": { "type": "string", "description": "The matched value, e.g. an IP, domain, or file hash." },
+              "indicator_type": {
+                "type": "string",
+                "enum": ["ip", "domain", "url", "file_hash", "email", "cve"]
+              },
+              "source_feed": { "type": "string", "description": "Name of the threat intel source, e.g. 'MISP', 'internal-blocklist'." },
+              "reputation_score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Optional 0-100 malicious-reputation score from the feed."
+              }
+            }
+          }
+        },
+        "asset_context": {
+          "type": "object",
+          "description": "Business and ownership context for the affected asset, used to weigh impact.",
+          "additionalProperties": false,
+          "properties": {
+            "owner": { "type": "string", "description": "Team or individual responsible for the asset." },
+            "business_criticality": {
+              "type": "string",
+              "enum": ["low", "medium", "high", "mission_critical"]
+            },
+            "environment": {
+              "type": "string",
+              "enum": ["production", "staging", "development", "test"]
+            }
+          }
+        },
+        "related_events": {
+          "type": "array",
+          "description": "Other event_ids that were automatically correlated with this event (e.g. same host, same actor, same campaign).",
+          "items": { "type": "string" }
+        },
+        "enrichment_completed_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional timestamp when automated enrichment finished."
+        }
+      }
+    },
+
+    "confidence": {
+      "type": "object",
+      "description": "Confidence level assigned by the AI system, and which field(s) of the record it applies to. Scale: 0.0 (no confidence) to 1.0 (certain), mapped to a categorical label for readability.",
+      "required": ["score", "level", "applies_to"],
+      "additionalProperties": false,
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Numeric confidence, 0.0-1.0."
+        },
+        "level": {
+          "type": "string",
+          "description": "Categorical mapping of 'score': low < 0.4, medium 0.4-0.75, high > 0.75.",
+          "enum": ["low", "medium", "high"]
+        },
+        "applies_to": {
+          "type": "array",
+          "description": "Which field(s) or aspect(s) of the record this confidence value describes, e.g. 'event.severity', 'enrichment.threat_intel_matches', 'recommended_action'.",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "model_version": {
+          "type": "string",
+          "description": "Optional identifier of the model/ruleset version that produced the score, for auditability."
+        }
+      }
+    },
+
+    "approval": {
+      "type": "object",
+      "description": "Human-approval workflow state for any action recommended or staged as a result of this event.",
+      "required": ["approval_status"],
+      "additionalProperties": false,
+      "properties": {
+        "approval_status": {
+          "type": "string",
+          "description": "'auto-approved' is reserved for actions executed under a narrow, pre-agreed low-risk automation rule, and must always be distinguishable in audit review from a human-approved action.",
+          "enum": ["pending", "approved", "rejected", "auto-approved"]
+        },
+        "approver_id": {
+          "type": ["string", "null"],
+          "description": "Identifier of the human approver (or the automation rule id if auto-approved). Null while status is 'pending'."
+        },
+        "approval_timestamp": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "Timestamp of the approval/rejection decision. Null while status is 'pending'."
+        },
+        "recommended_action": {
+          "type": "string",
+          "description": "Optional description of the action the AI recommended for approval, e.g. 'revoke_access', 'isolate_host'."
+        },
+        "rejection_reason": {
+          "type": "string",
+          "description": "Optional free-text reason, required in practice whenever approval_status is 'rejected'."
+        }
+      },
+      "if": {
+        "properties": { "approval_status": { "const": "pending" } }
+      },
+      "then": {
+        "properties": {
+          "approver_id": { "const": null },
+          "approval_timestamp": { "const": null }
+        }
+      }
+    },
+
+    "audit_trail": {
+      "type": "array",
+      "description": "Append-only, ordered list of every action taken on this event, from initial detection through final resolution. Order in the array reflects chronological order.",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["actor", "actor_type", "action", "timestamp"],
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "Identifier of who or what performed the action, e.g. a username or a system/service name."
+          },
+          "actor_type": {
+            "type": "string",
+            "enum": ["human", "system"],
+            "description": "Whether the action was performed by a human or an automated system."
+          },
+          "action": {
+            "type": "string",
+            "description": "Short description of the action taken, e.g. 'event_created', 'enrichment_completed', 'flagged_for_approval', 'approved', 'rejected', 'access_revoked'."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Optional free-text notes about the action."
+          }
+        }
+      }
+    }
+  }
+}
